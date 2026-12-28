@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "description": "PerdeNota örnek tabanlı ses motoru manifest dosyası. Her enstrüman için gerçek kayıt dosyalarını assets/samples/<id>/ klasörüne ekleyin ve aşağıda rootHz / döngü noktalarını tanımlayın.",
+  "supportedFormats": ["wav", "ogg", "flac"],
+  "recommendedFormat": "WAV PCM 16-bit veya 24-bit, 44100 Hz veya 48000 Hz, mono",
+  "instruments": [
+    {
+      "id": "piano",
+      "nameTr": "Akustik Piyano",
+      "section": "western",
+      "supportsLoop": false,
+      "recommendedSpacing": "3-4 yarım seste bir (ör. C2, Eb2, F#2, A2, C3, Eb3, F#3, A3, C4, Eb4, F#4, A4, C5, Eb5, F#5, A5, C6)",
+      "defaultAttackMs": 4.0,
+      "defaultReleaseMs": 260.0,
+      "defaultGain": 0.9,
+      "visualizer": "piano",
+      "samples": []
+    },
+    {
+      "id": "guitar",
+      "nameTr": "Klasik Gitar",
+      "section": "western",
+      "supportsLoop": false,
+      "recommendedSpacing": "3-4 yarım seste bir (ör. E2, G#2, C3, E3, G#3, C4, E4, G#4, C5, E5)",
+      "defaultAttackMs": 3.0,
+      "defaultReleaseMs": 220.0,
+      "defaultGain": 0.9,
+      "visualizer": "fretted_western",
+      "samples": []
+    },
+    {
+      "id": "violin",
+      "nameTr": "Keman",
+      "section": "western",
+      "supportsLoop": true,
+      "recommendedSpacing": "3-4 yarım seste bir, döngü bölgesi (loopStartFrame/loopEndFrame) ile uzun yay sesi",
+      "defaultAttackMs": 45.0,
+      "defaultReleaseMs": 240.0,
+      "defaultGain": 0.85,
+      "visualizer": "bowed_violin",
+      "samples": []
+    },
+    {
+      "id": "cello",
+      "nameTr": "Çello",
+      "section": "western",
+      "supportsLoop": true,
+      "recommendedSpacing": "3-4 yarım seste bir (C2–G4 arası), döngü bölgesi ile uzun yay sesi",
+      "defaultAttackMs": 55.0,
+      "defaultReleaseMs": 280.0,
+      "defaultGain": 0.9,
+      "visualizer": "bowed_cello",
+      "samples": []
+    },
+    {
+      "id": "ney",
+      "nameTr": "Ney",
+      "section": "turkish",
+      "supportsLoop": true,
+      "recommendedSpacing": "3-4 yarım seste bir (Rast–Tiz Nevâ), nefes sürdürülebilir döngü bölgesi ile",
+      "defaultAttackMs": 55.0,
+      "defaultReleaseMs": 220.0,
+      "defaultGain": 0.85,
+      "visualizer": "ney",
+      "samples": []
+    },
+    {
+      "id": "tanbur",
+      "nameTr": "Tanbur",
+      "section": "turkish",
+      "supportsLoop": false,
+      "recommendedSpacing": "3-4 yarım seste bir (Kaba Rast–Muhayyer), doğal sönümlemeli kayıt",
+      "defaultAttackMs": 4.0,
+      "defaultReleaseMs": 320.0,
+      "defaultGain": 0.9,
+      "visualizer": "fretted_tanbur",
+      "samples": []
+    },
+    {
+      "id": "ud",
+      "nameTr": "Ud",
+      "section": "turkish",
+      "supportsLoop": false,
+      "recommendedSpacing": "3-4 yarım seste bir (Yegâh–Tiz Çargâh), mızrap vuruşu korunarak",
+      "defaultAttackMs": 3.0,
+      "defaultReleaseMs": 260.0,
+      "defaultGain": 0.9,
+      "visualizer": "fretless_ud",
+      "samples": []
+    },
+    {
+      "id": "kanun",
+      "nameTr": "Kanun",
+      "section": "turkish",
+      "supportsLoop": false,
+      "recommendedSpacing": "3-4 yarım seste bir (Kaba Rast–Tiz Hüseynî), temiz tel sönümü ile",
+      "defaultAttackMs": 2.0,
+      "defaultReleaseMs": 300.0,
+      "defaultGain": 0.88,
+      "visualizer": "kanun",
+      "samples": []
+    }
+  ],
+  "exampleSampleEntryFormat": {
+    "file": "piano_c4.wav",
+    "rootHz": 261.6256,
+    "rootMidi": 60,
+    "minHz": 230.0,
+    "maxHz": 300.0,
+    "loopStartFrame": null,
+    "loopEndFrame": null,
+    "crossfadeFrames": 2048,
+    "gain": 1.0,
+    "note": "Yaylı/ney için loopStartFrame ve loopEndFrame sıfırdan büyük tamsayı olmalı; döngüsüzlerde null bırakın."
+  }
+}

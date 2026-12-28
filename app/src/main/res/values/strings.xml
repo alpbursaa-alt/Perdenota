@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">PerdeNota</string>
+    <string name="app_tagline">Batı ve Türk müziği teorisi atölyesi</string>
+    <string name="offline_badge">100% Çevrimdışı</string>
+    <string name="stage_1_badge">Aşama 1 · Çekirdek</string>
+    <string name="nav_home">Ana Sayfa</string>
+    <string name="nav_western">Batı</string>
+    <string name="nav_turkish">Türk</string>
+    <string name="nav_studio">Ses Motoru</string>
+    <string name="missing_samples_title">Eksik Enstrüman Örneği</string>
+    <string name="missing_samples_cta">Klasör Rehberini Aç</string>
+</resources>

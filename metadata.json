@@ -1,0 +1,6 @@
+{
+  "name": "PerdeNota",
+  "description": "Çevrimdışı Batı ve Türk müziği teorisi, 53 koma perde klavyesi ve gerçek örnek tabanlı ses motoru.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
