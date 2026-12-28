@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -49,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,8 +68,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.audio.PackDownloadState
+import com.example.audio.SamplePackCatalog
 import com.example.data.model.InstrumentStatus
 import com.example.data.model.MusicSection
+import com.example.ui.components.SamplePackCard
 import com.example.ui.components.SectionHeading
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.viewmodel.MainUiState
@@ -81,10 +88,26 @@ fun AudioEngineScreen(
     onRescanSamples: () -> Unit,
     onTestInstrument: (String) -> Unit,
     onStopAll: () -> Unit,
+    onDownloadPack: (String) -> Unit = {},
+    onDownloadAllWestern: () -> Unit = {},
+    onCancelPackDownload: (String) -> Unit = {},
+    onDeletePack: (String) -> Unit = {},
+    onImportLocalUris: (String, List<Uri>) -> Unit = { _, _ -> },
+    onDownloadCustomUrl: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
-    var guideExpanded by rememberSaveable { mutableStateOf(true) }
+    var guideExpanded by rememberSaveable { mutableStateOf(false) }
     var manifestExpanded by rememberSaveable { mutableStateOf(false) }
+    var pendingImportId by remember { mutableStateOf<String?>(null) }
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val id = pendingImportId
+        if (id != null && uris.isNotEmpty()) {
+            onImportLocalUris(id, uris)
+        }
+        pendingImportId = null
+    }
 
     LazyColumn(
         modifier = modifier
@@ -375,6 +398,43 @@ fun AudioEngineScreen(
                     )
                 }
             }
+        }
+
+        // Open-licensed CC0 Sample Packs Downloader & Local SAF Import
+        item {
+            SectionHeading(
+                title = "Ses Paketleri (Tek Seferlik İndir)",
+                subtitle = "Açık lisanslı (CC0 1.0) kayıtlar bir kez cihaz belleğine iner; ardından tamamen çevrimdışı çalışır."
+            )
+        }
+
+        item {
+            val anyDownloading = uiState.packStates.values.any { it is PackDownloadState.Downloading }
+            OutlinedButton(
+                onClick = onDownloadAllWestern,
+                enabled = !anyDownloading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("studio_download_all_western")
+            ) {
+                Text("Eksik Batı Paketlerini Toplu İndir (CC0 1.0)")
+            }
+        }
+
+        items(SamplePackCatalog.packs, key = { "pack_${it.instrumentId}" }) { pack ->
+            val st = uiState.packStates[pack.instrumentId] ?: PackDownloadState.NotDownloaded
+            SamplePackCard(
+                pack = pack,
+                state = st,
+                onDownloadClick = { onDownloadPack(pack.instrumentId) },
+                onCancelClick = { onCancelPackDownload(pack.instrumentId) },
+                onDeleteClick = { onDeletePack(pack.instrumentId) },
+                onImportLocalClick = {
+                    pendingImportId = pack.instrumentId
+                    filePicker.launch(arrayOf("audio/wav", "audio/x-wav", "application/zip", "*/*"))
+                },
+                onDownloadCustomUrl = { url -> onDownloadCustomUrl(pack.instrumentId, url) }
+            )
         }
 
         // Instrument Status List

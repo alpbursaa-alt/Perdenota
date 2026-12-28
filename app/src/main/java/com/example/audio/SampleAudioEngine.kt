@@ -8,6 +8,8 @@ import android.os.Process
 import com.example.data.model.InstrumentManifest
 import com.example.data.model.InstrumentStatus
 import com.example.data.model.SampleEntry
+import java.io.File
+import java.io.FileInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.abs
@@ -76,7 +78,8 @@ private class ActiveVoice {
 class SampleAudioEngine(
     private val assets: AssetManager,
     private val outputSampleRate: Int = 44100,
-    private val maxVoices: Int = 16
+    private val maxVoices: Int = 16,
+    private val internalSamplesDir: File? = null
 ) {
     private val lock = Any()
     private val loadedByInstrument = mutableMapOf<String, List<LoadedSample>>()
@@ -146,14 +149,69 @@ class SampleAudioEngine(
                 }
 
                 loadedByInstrument[manifest.id] = loaded
+                var declaredCount = manifest.samples.size
+
+                // Merge offline-cached / user-imported WAVs from internalSamplesDir/<id>/
+                val localDir = internalSamplesDir?.let { File(it, manifest.id) }
+                if (localDir != null && localDir.isDirectory) {
+                    val loadedFiles = loaded.map { it.entry.file }.toMutableSet()
+                    val metaFile = File(localDir, SampleMetaCodec.META_FILE_NAME)
+                    val metaEntries = if (metaFile.exists()) {
+                        SampleMetaCodec.decode(runCatching { metaFile.readText() }.getOrDefault(""))
+                            ?.samples.orEmpty()
+                    } else {
+                        emptyList()
+                    }
+                    val metaByName = metaEntries.associateBy { it.file }
+
+                    val localWavs = localDir.listFiles { f ->
+                        f.isFile && f.extension.equals("wav", ignoreCase = true)
+                    }.orEmpty().sortedBy { it.name }
+
+                    for (wavFile in localWavs) {
+                        if (wavFile.name in loadedFiles) continue
+                        val decodeResult = runCatching {
+                            FileInputStream(wavFile).use { WavSampleDecoder.decode(it).getOrThrow() }
+                        }
+                        decodeResult.onSuccess { decoded ->
+                            val entry = metaByName[wavFile.name] ?: run {
+                                val parsed = NotePitchParser.parse(wavFile.name)
+                                val loopStart = if (manifest.supportsLoop && decoded.frameCount > 8000) {
+                                    (decoded.frameCount * 0.35).toInt()
+                                } else null
+                                val loopEnd = if (manifest.supportsLoop && decoded.frameCount > 8000) {
+                                    (decoded.frameCount * 0.78).toInt()
+                                } else null
+                                SampleEntry(
+                                    file = wavFile.name,
+                                    rootHz = parsed?.hz ?: 440.0,
+                                    rootMidi = parsed?.midi,
+                                    minHz = null,
+                                    maxHz = null,
+                                    loopStartFrame = loopStart,
+                                    loopEndFrame = loopEnd,
+                                    crossfadeFrames = if (loopStart != null) 2048 else 0,
+                                    gain = 1.0f
+                                )
+                            }
+                            loaded.add(LoadedSample(entry, decoded))
+                            loadedFiles.add(wavFile.name)
+                        }.onFailure { err ->
+                            lastError = "${wavFile.name}: ${err.message}"
+                        }
+                    }
+                    declaredCount = maxOf(declaredCount, loaded.size)
+                    loadedByInstrument[manifest.id] = loaded
+                }
+
                 newStatuses.add(
                     InstrumentStatus(
                         manifest = manifest,
                         loadedSampleCount = loaded.size,
-                        declaredSampleCount = manifest.samples.size,
+                        declaredSampleCount = declaredCount,
                         unmanifestedFiles = unmanifested,
-                        missingFiles = missing,
-                        loadError = lastError
+                        missingFiles = if (loaded.isEmpty()) missing else emptyList(),
+                        loadError = if (loaded.isEmpty()) lastError else null
                     )
                 )
             }
@@ -192,6 +250,33 @@ class SampleAudioEngine(
             )
             map[key] = LoadedSample(entry, decoded)
         }
+
+        val localPercDir = internalSamplesDir?.let { File(it, "percussion") }
+        if (localPercDir != null && localPercDir.isDirectory) {
+            val localWavs = localPercDir.listFiles { f ->
+                f.isFile && f.extension.equals("wav", ignoreCase = true)
+            }.orEmpty().sortedBy { it.name }
+            for (wavFile in localWavs) {
+                val key = wavFile.nameWithoutExtension.lowercase()
+                if (key in map) continue
+                val decoded = runCatching {
+                    FileInputStream(wavFile).use { WavSampleDecoder.decode(it).getOrThrow() }
+                }.getOrNull() ?: continue
+                val entry = SampleEntry(
+                    file = wavFile.name,
+                    rootHz = 1.0,
+                    rootMidi = null,
+                    minHz = null,
+                    maxHz = null,
+                    loopStartFrame = null,
+                    loopEndFrame = null,
+                    crossfadeFrames = 0,
+                    gain = 1.0f
+                )
+                map[key] = LoadedSample(entry, decoded)
+            }
+        }
+
         synchronized(lock) {
             percussionSamples.clear()
             percussionSamples.putAll(map)

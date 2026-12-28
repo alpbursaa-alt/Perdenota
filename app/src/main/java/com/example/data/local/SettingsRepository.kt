@@ -3,6 +3,7 @@ package com.example.data.local
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -24,7 +25,8 @@ data class EngineSettings(
     val releaseScale: Float = 1.0f,
     val selectedWesternInstrument: String = "piano",
     val selectedTurkishInstrument: String = "tanbur",
-    val komaViewMode: KomaViewMode = KomaViewMode.COMMON
+    val komaViewMode: KomaViewMode = KomaViewMode.COMMON,
+    val sampleSetupDismissed: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -38,6 +40,7 @@ class SettingsRepository(private val context: Context) {
         val WESTERN_INSTRUMENT = stringPreferencesKey("western_instrument")
         val TURKISH_INSTRUMENT = stringPreferencesKey("turkish_instrument")
         val KOMA_VIEW_MODE = stringPreferencesKey("koma_view_mode")
+        val SAMPLE_SETUP_DISMISSED = booleanPreferencesKey("sample_setup_dismissed")
     }
 
     val settings: Flow<EngineSettings> = context.settingsDataStore.data.map { prefs ->
@@ -50,7 +53,8 @@ class SettingsRepository(private val context: Context) {
             releaseScale = (prefs[Keys.RELEASE_SCALE] ?: 1.0f).coerceIn(0.25f, 3.0f),
             selectedWesternInstrument = prefs[Keys.WESTERN_INSTRUMENT] ?: "piano",
             selectedTurkishInstrument = prefs[Keys.TURKISH_INSTRUMENT] ?: "tanbur",
-            komaViewMode = KomaViewMode.entries.find { it.id == rawMode } ?: KomaViewMode.COMMON
+            komaViewMode = KomaViewMode.entries.find { it.id == rawMode } ?: KomaViewMode.COMMON,
+            sampleSetupDismissed = prefs[Keys.SAMPLE_SETUP_DISMISSED] ?: false
         )
     }
 
@@ -84,5 +88,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setKomaViewMode(mode: KomaViewMode) {
         context.settingsDataStore.edit { it[Keys.KOMA_VIEW_MODE] = mode.id }
+    }
+
+    suspend fun setSampleSetupDismissed(dismissed: Boolean) {
+        context.settingsDataStore.edit { it[Keys.SAMPLE_SETUP_DISMISSED] = dismissed }
     }
 }

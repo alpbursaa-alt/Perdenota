@@ -1,13 +1,18 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.MicPitchMonitor
+import com.example.audio.PackDownloadState
 import com.example.audio.PlayResult
 import com.example.audio.SampleAudioEngine
+import com.example.audio.SamplePackCatalog
+import com.example.audio.SamplePackManager
 import com.example.audio.TunerEvaluator
 import com.example.audio.TunerReading
+import java.io.File
 import com.example.data.json.TheoryJsonLoader
 import com.example.data.local.EngineSettings
 import com.example.data.local.GameStatsEntity
@@ -107,7 +112,10 @@ data class MainUiState(
     // Stage 5: Games & Badges
     val openGamesMode: Boolean = false,
     val gameStats: GameStatsEntity = GameStatsEntity(),
-    val unlockedBadgeIds: Set<String> = emptySet()
+    val unlockedBadgeIds: Set<String> = emptySet(),
+    // CC0 Sample Pack Downloader & Offline Cache
+    val settingsLoaded: Boolean = false,
+    val packStates: Map<String, PackDownloadState> = emptyMap()
 ) {
     val westernInstruments: List<InstrumentStatus>
         get() = instrumentStatuses.filter { it.manifest.section == MusicSection.WESTERN }
@@ -141,6 +149,9 @@ data class MainUiState(
 
     val readyInstrumentCount: Int
         get() = instrumentStatuses.count { it.hasSamples }
+
+    val showFirstLaunchSampleSetup: Boolean
+        get() = !isLoading && settingsLoaded && !settings.sampleSetupDismissed && readyInstrumentCount == 0
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -149,7 +160,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val jsonLoader = TheoryJsonLoader(application.assets)
     private val database = PerdeNotaDatabase.getInstance(application)
     private val progressRepo = ProgressRepository(database.progressDao())
-    private val audioEngine = SampleAudioEngine(application.assets)
+    private val samplesCacheDir = File(application.filesDir, "samples")
+    private val samplePackManager = SamplePackManager(samplesCacheDir)
+    private val audioEngine = SampleAudioEngine(
+        assets = application.assets,
+        internalSamplesDir = samplesCacheDir
+    )
     private val micMonitor = MicPitchMonitor()
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -163,6 +179,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var usulJob: Job? = null
     private var recordingStartMs = 0L
     private val pendingRecordNotes = mutableMapOf<String, Pair<Long, RecordedNoteEvent>>()
+    private val packDownloadJobs = mutableMapOf<String, Job>()
 
     init {
         viewModelScope.launch {
@@ -233,7 +250,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 audioEngine.masterVolume = settings.masterVolume
                 audioEngine.attackScale = settings.attackScale
                 audioEngine.releaseScale = settings.releaseScale
-                _uiState.update { it.copy(settings = settings) }
+                _uiState.update { it.copy(settings = settings, settingsLoaded = true) }
             }
         }
         loadAssetsAndScanSamples()
@@ -247,6 +264,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val rawManifest = runCatching { jsonLoader.loadSamplesManifestRaw() }.getOrDefault("")
             val readme = runCatching { jsonLoader.loadReadmeGuide() }.getOrDefault("")
             val statuses = audioEngine.scanAndLoadAll(manifests)
+            val updatedPackStates = computePackStates(statuses)
 
             _uiState.update {
                 it.copy(
@@ -257,10 +275,196 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     manifestRawJson = rawManifest,
                     readmeGuideText = readme,
                     activeVoiceCount = audioEngine.getActiveVoiceCount(),
-                    loadedPercussionCount = audioEngine.loadedPercussionCount
+                    loadedPercussionCount = audioEngine.loadedPercussionCount,
+                    packStates = updatedPackStates
                 )
             }
         }
+    }
+
+    private fun computePackStates(statuses: List<InstrumentStatus>): Map<String, PackDownloadState> {
+        val internalStats = samplePackManager.scanPackStats()
+        val currentMap = _uiState.value.packStates
+        val statusById = statuses.associateBy { it.manifest.id }
+        return SamplePackCatalog.packs.associate { pack ->
+            val id = pack.instrumentId
+            val existing = currentMap[id]
+            val state = when {
+                existing is PackDownloadState.Downloading -> existing
+                internalStats.containsKey(id) -> {
+                    val st = internalStats.getValue(id)
+                    PackDownloadState.Ready(
+                        fileCount = st.fileCount,
+                        sizeBytes = st.sizeBytes,
+                        sourceLabel = st.sourceLabel,
+                        licenseLabel = st.licenseLabel,
+                        isInternalStorage = true
+                    )
+                }
+                id == "percussion" && audioEngine.loadedPercussionCount > 0 -> {
+                    PackDownloadState.Ready(
+                        fileCount = audioEngine.loadedPercussionCount,
+                        sizeBytes = 0L,
+                        sourceLabel = "Uygulama İçi (assets)",
+                        licenseLabel = "Paket",
+                        isInternalStorage = false
+                    )
+                }
+                statusById[id]?.hasSamples == true -> {
+                    PackDownloadState.Ready(
+                        fileCount = statusById.getValue(id).loadedSampleCount,
+                        sizeBytes = 0L,
+                        sourceLabel = "Uygulama İçi (assets)",
+                        licenseLabel = "Paket",
+                        isInternalStorage = false
+                    )
+                }
+                existing is PackDownloadState.Error -> existing
+                else -> PackDownloadState.NotDownloaded
+            }
+            id to state
+        }
+    }
+
+    fun dismissFirstLaunchSetup() {
+        viewModelScope.launch {
+            settingsRepo.setSampleSetupDismissed(true)
+        }
+    }
+
+    fun downloadSamplePack(instrumentId: String) {
+        val pack = SamplePackCatalog.find(instrumentId) ?: return
+        if (packDownloadJobs[instrumentId]?.isActive == true) return
+        val job = viewModelScope.launch {
+            setPackState(instrumentId, PackDownloadState.Downloading(0.02f, "Başlatılıyor…"))
+            val result = samplePackManager.downloadPack(pack) { progress, file ->
+                setPackState(instrumentId, PackDownloadState.Downloading(progress, file))
+            }
+            result.onSuccess { stats ->
+                setPackState(
+                    instrumentId,
+                    PackDownloadState.Ready(
+                        fileCount = stats.fileCount,
+                        sizeBytes = stats.sizeBytes,
+                        sourceLabel = stats.sourceLabel,
+                        licenseLabel = stats.licenseLabel,
+                        isInternalStorage = true
+                    )
+                )
+                loadAssetsAndScanSamples()
+                _events.tryEmit(UiEvent.ShowMessage("${pack.titleTr} indirildi ve çevrimdışı kullanıma hazır (${stats.fileCount} WAV)."))
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) {
+                    setPackState(instrumentId, PackDownloadState.NotDownloaded)
+                } else {
+                    val msg = err.message ?: "İndirme başarısız. Bağlantınızı kontrol edin."
+                    setPackState(instrumentId, PackDownloadState.Error(msg))
+                    _events.tryEmit(UiEvent.ShowMessage("${pack.titleTr}: $msg", isWarning = true))
+                }
+            }
+            packDownloadJobs.remove(instrumentId)
+        }
+        packDownloadJobs[instrumentId] = job
+    }
+
+    fun downloadAllWesternPacks() {
+        val westernIds = listOf("piano", "violin", "cello", "guitar")
+        westernIds.forEach { id ->
+            val st = _uiState.value.packStates[id]
+            if (st !is PackDownloadState.Ready && st !is PackDownloadState.Downloading) {
+                downloadSamplePack(id)
+            }
+        }
+    }
+
+    fun cancelPackDownload(instrumentId: String) {
+        packDownloadJobs[instrumentId]?.cancel()
+        packDownloadJobs.remove(instrumentId)
+        setPackState(instrumentId, PackDownloadState.NotDownloaded)
+        _events.tryEmit(UiEvent.ShowMessage("İndirme iptal edildi."))
+    }
+
+    fun deleteDownloadedPack(instrumentId: String) {
+        packDownloadJobs[instrumentId]?.cancel()
+        packDownloadJobs.remove(instrumentId)
+        viewModelScope.launch(Dispatchers.IO) {
+            stopAllNotes()
+            samplePackManager.deletePack(instrumentId)
+            setPackState(instrumentId, PackDownloadState.NotDownloaded)
+            loadAssetsAndScanSamples()
+            _events.tryEmit(UiEvent.ShowMessage("İndirilen ses paketi cihazdan silindi."))
+        }
+    }
+
+    fun importLocalSampleUris(instrumentId: String, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val pack = SamplePackCatalog.find(instrumentId)
+        viewModelScope.launch {
+            setPackState(instrumentId, PackDownloadState.Downloading(0.1f, "Dosyalar doğrulanıyor…"))
+            val result = samplePackManager.importLocalUris(
+                instrumentId = instrumentId,
+                uris = uris,
+                contentResolver = getApplication<Application>().contentResolver
+            ) { progress, file ->
+                setPackState(instrumentId, PackDownloadState.Downloading(progress, file))
+            }
+            result.onSuccess { stats ->
+                setPackState(
+                    instrumentId,
+                    PackDownloadState.Ready(
+                        fileCount = stats.fileCount,
+                        sizeBytes = stats.sizeBytes,
+                        sourceLabel = stats.sourceLabel,
+                        licenseLabel = stats.licenseLabel,
+                        isInternalStorage = true
+                    )
+                )
+                loadAssetsAndScanSamples()
+                _events.tryEmit(
+                    UiEvent.ShowMessage("${pack?.titleTr ?: instrumentId}: ${stats.fileCount} WAV eklendi ve çevrimdışı hazır.")
+                )
+            }.onFailure { err ->
+                val msg = err.message ?: "Dosya içe aktarılamadı."
+                setPackState(instrumentId, PackDownloadState.Error(msg))
+                _events.tryEmit(UiEvent.ShowMessage(msg, isWarning = true))
+            }
+        }
+    }
+
+    fun downloadPackFromCustomUrl(instrumentId: String, url: String) {
+        val pack = SamplePackCatalog.find(instrumentId)
+        val job = viewModelScope.launch {
+            setPackState(instrumentId, PackDownloadState.Downloading(0.05f, "Bağlanılıyor…"))
+            val result = samplePackManager.downloadFromCustomUrl(instrumentId, url) { progress, file ->
+                setPackState(instrumentId, PackDownloadState.Downloading(progress, file))
+            }
+            result.onSuccess { stats ->
+                setPackState(
+                    instrumentId,
+                    PackDownloadState.Ready(
+                        fileCount = stats.fileCount,
+                        sizeBytes = stats.sizeBytes,
+                        sourceLabel = stats.sourceLabel,
+                        licenseLabel = stats.licenseLabel,
+                        isInternalStorage = true
+                    )
+                )
+                loadAssetsAndScanSamples()
+                _events.tryEmit(
+                    UiEvent.ShowMessage("${pack?.titleTr ?: instrumentId}: ${stats.fileCount} WAV bağlantıdan eklendi.")
+                )
+            }.onFailure { err ->
+                val msg = err.message ?: "Bağlantıdan indirilemedi."
+                setPackState(instrumentId, PackDownloadState.Error(msg))
+                _events.tryEmit(UiEvent.ShowMessage(msg, isWarning = true))
+            }
+            packDownloadJobs.remove(instrumentId)
+        }
+        packDownloadJobs[instrumentId] = job
+    }
+
+    private fun setPackState(instrumentId: String, state: PackDownloadState) {
+        _uiState.update { it.copy(packStates = it.packStates + (instrumentId to state)) }
     }
 
     fun navigateTo(destination: AppDestination) {

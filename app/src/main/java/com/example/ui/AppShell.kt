@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.MusicSection
 import com.example.ui.screens.AudioEngineScreen
+import com.example.ui.screens.FirstLaunchSamplesSheet
 import com.example.ui.screens.GamesScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ToolsScreen
@@ -92,8 +93,16 @@ fun AppShell(viewModel: MainViewModel) {
         }
     }
 
-    // Back handler returns secondary tabs to Home gracefully
-    BackHandler(enabled = uiState.destination != AppDestination.HOME && !uiState.openWeakReviewMode && !uiState.openGamesMode) {
+    // Back handler returns secondary tabs to Home gracefully or dismisses first-launch setup
+    BackHandler(enabled = uiState.showFirstLaunchSampleSetup) {
+        viewModel.dismissFirstLaunchSetup()
+    }
+    BackHandler(
+        enabled = !uiState.showFirstLaunchSampleSetup &&
+            uiState.destination != AppDestination.HOME &&
+            !uiState.openWeakReviewMode &&
+            !uiState.openGamesMode
+    ) {
         viewModel.navigateTo(AppDestination.HOME)
     }
 
@@ -110,7 +119,7 @@ fun AppShell(viewModel: MainViewModel) {
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !uiState.showFirstLaunchSampleSetup) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 2.dp
@@ -139,7 +148,7 @@ fun AppShell(viewModel: MainViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useRail) {
+                if (useRail && !uiState.showFirstLaunchSampleSetup) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
                         modifier = Modifier
@@ -174,6 +183,17 @@ fun AppShell(viewModel: MainViewModel) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
+                    } else if (uiState.showFirstLaunchSampleSetup) {
+                        FirstLaunchSamplesSheet(
+                            uiState = uiState,
+                            onDownloadPack = viewModel::downloadSamplePack,
+                            onDownloadAllWestern = viewModel::downloadAllWesternPacks,
+                            onCancelDownload = viewModel::cancelPackDownload,
+                            onDeletePack = viewModel::deleteDownloadedPack,
+                            onImportLocalUris = viewModel::importLocalSampleUris,
+                            onDownloadCustomUrl = viewModel::downloadPackFromCustomUrl,
+                            onDismiss = viewModel::dismissFirstLaunchSetup
+                        )
                     } else if (uiState.openWeakReviewMode) {
                         WeakReviewScreen(
                             questions = uiState.weakQuestions,
@@ -301,7 +321,13 @@ fun AppShell(viewModel: MainViewModel) {
                                 onSetReleaseScale = viewModel::setReleaseScale,
                                 onRescanSamples = viewModel::loadAssetsAndScanSamples,
                                 onTestInstrument = viewModel::testInstrument,
-                                onStopAll = viewModel::stopAllNotes
+                                onStopAll = viewModel::stopAllNotes,
+                                onDownloadPack = viewModel::downloadSamplePack,
+                                onDownloadAllWestern = viewModel::downloadAllWesternPacks,
+                                onCancelPackDownload = viewModel::cancelPackDownload,
+                                onDeletePack = viewModel::deleteDownloadedPack,
+                                onImportLocalUris = viewModel::importLocalSampleUris,
+                                onDownloadCustomUrl = viewModel::downloadPackFromCustomUrl
                             )
                         }
                     }
